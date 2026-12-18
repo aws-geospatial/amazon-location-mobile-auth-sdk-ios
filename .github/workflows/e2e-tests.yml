@@ -1,0 +1,66 @@
+name: E2E Tests
+
+# Reusable workflow: runs the e2e tests in e2e/ on macOS against one version of
+# the SDK. Called by swift-release.yml (release gate and post-release check)
+# and e2e.yml (daily canary).
+#
+# Credentials come from the test AWS account through the auth-sdk-ios-ci-github
+# role, which trusts only workflow runs on main. Never call this from a
+# pull_request or pull_request_target workflow: this is a public repo, and
+# fork code must never run with these credentials.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: >-
+          "local" to test the SDK in this commit, "latest" for the newest
+          released tag, or a released tag such as 1.2.0
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  e2e:
+    name: e2e (macOS)
+    runs-on: macos-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      # Compiling aws-sdk-swift takes most of the run, so keep the build folder
+      # between runs.
+      - name: Cache the Swift build
+        uses: actions/cache@v6
+        with:
+          path: e2e/.build
+          key: e2e-spm-${{ runner.os }}-${{ inputs.version == 'local' && 'local' || 'tag' }}-${{ hashFiles('Package.swift', 'Package.resolved', 'e2e/Package.swift') }}
+          restore-keys: |
+            e2e-spm-${{ runner.os }}-
+
+      - name: Read test configuration
+        id: config
+        # Pinned to a commit SHA, unlike the other actions in this repo, because
+        # this step runs with the test role's credentials and reads the API key.
+        # A branch or tag reference would run any later change to the shared
+        # repo in this job without review here. To take an update, bump the SHA
+        # in a PR, so the release gate tests it first.
+        uses: aws-geospatial/github-workflows-for-amazon-location/.github/actions/test-credentials@66f29aced6c94a7d5e6f8f7748c69ba8fd47d5e9
+        with:
+          account-id: ${{ vars.TEST_AWS_ACCOUNT_ID }}
+          role-name: auth-sdk-ios-ci-github
+          parameters: |
+            /geospatial-sdk-tests/shared/identity-pool-id
+            /geospatial-sdk-tests/shared/tracker-name
+          api-key-arn-parameter: /geospatial-sdk-tests/shared/api-key-arn
+
+      - name: Run e2e tests
+        env:
+          AWS_REGION: us-east-1
+          API_KEY: ${{ steps.config.outputs.api-key }}
+          IDENTITY_POOL_ID: ${{ fromJSON(steps.config.outputs.values)['identity-pool-id'] }}
+          TRACKER_NAME: ${{ fromJSON(steps.config.outputs.values)['tracker-name'] }}
+          VERSION: ${{ inputs.version }}
+        run: bash scripts/run-e2e.sh "$VERSION"
