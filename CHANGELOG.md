@@ -1,3 +1,9 @@
+# 1.2.1
+
+### ✨ Features and improvements
+
+- Resolved a security vulnerability: updated `swift-nio-http2` from `1.44.0` to `1.45.0`
+
 # 1.2.0
 
 ### ✨ Features and improvements
